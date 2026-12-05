@@ -3,7 +3,8 @@
 #include <ws2tcpip.h>
 
 
-int main(){    
+int main(){
+
     WSADATA wsa;
     int result = WSAStartup(MAKEWORD(2, 2), &wsa);
     if(result != 0){
@@ -39,9 +40,41 @@ int main(){
         return 1;
     }
 
-    printf("Socket created and binded to port 8080");
+    printf("Socket created and binded to port 8080\n");
+
+    // the program listens on port 8080 through server_socket
+    // when a browser tries to connect a three way tcp handshake is made with the client and server
+    // the connection is then goes to a waiting room
+    int listen_var = listen(server_socket, SOMAXCONN);
+
+    if(listen_var == SOCKET_ERROR){
+        printf("err: %d\n", WSAGetLastError());
+        closesocket(server_socket);
+        WSACleanup();
+        return 1;
+    }
+
+    printf("Server listening on port 8080\n");
+
+    struct sockaddr_in client_addr  = {0};
+    int client_len = sizeof(client_addr);
+
+    // client is pulled out of the waiting queue
+    // program is freezed untill the connection gets completed
+    SOCKET client_socket = accept(server_socket, (struct sockaddr *)&client_addr, &client_len);
+
+    if(client_socket == INVALID_SOCKET){
+        printf("err: %d\n", WSAGetLastError());
+        closesocket(server_socket);
+        WSACleanup();
+        return 1;
+    }
+
+    printf("Client connected from port %u !\n", ntohs(client_addr.sin_port));
 
 
+
+    closesocket(client_socket);
     closesocket(server_socket);
     WSACleanup();
     return 0;
