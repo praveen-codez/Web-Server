@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -28,6 +29,123 @@ void send_response(SOCKET client_socket, const char * status, const char * conte
         printf("send() failed with error: %d\n", WSAGetLastError());
     }    
 }
+
+
+
+const char *get_mime_type(const char * filepath){
+    const char *ext = strrchr(filepath, '.');
+    if(ext == NULL) return "application/octet-stream";
+
+    if (strcmp(ext, ".html") == 0 || strcmp(ext, ".htm") == 0) return "text/html";
+    if (strcmp(ext, ".css") == 0)  return "text/css";
+    if (strcmp(ext, ".js") == 0)   return "application/javascript";
+    if (strcmp(ext, ".png") == 0)  return "image/png";
+    if (strcmp(ext, ".jpg") == 0 || strcmp(ext, ".jpeg") == 0) return "image/jpeg";
+    if (strcmp(ext, ".ico") == 0)  return "image/x-icon";
+    if (strcmp(ext, ".txt") == 0)  return "text/plain";
+
+
+    return "application/octet-stream";
+}
+
+
+void serve_file(SOCKET client_socket, const char * path){
+    if (strstr(path, "..") != NULL || strchr(path, '\\') != NULL) {
+        send_response(client_socket, "403 Forbidden", "text/plain", "403 Forbidden");
+        return;
+    }
+
+
+    char filepath[512];
+    int path_len;
+
+    if(strcmp(path , "/") == 0){
+        path_len = snprintf(filepath, sizeof(filepath), "public/index.html");
+    } else{
+        path_len = snprintf(filepath, sizeof(filepath), "public/%s", path);
+    }
+
+    if(path_len < 0 || path_len >= (int)sizeof(filepath)){
+        send_response(client_socket, "414 URI Too Long", "text/plain", "414 URI Too Long");
+        return;
+    }
+
+
+    FILE *fp = fopen(filepath, "rb");
+    if(fp == NULL){
+        send_response(client_socket, "404 Not Found", "text/html", "<h1>404 - File Not Found</h1><a href=\"/\">Back Home</a>");
+        return;
+    }
+
+    if(fseek(fp, 0, SEEK_END) != 0){
+        fclose(fp);
+        send_response(client_socket, "500 Internal Server Error", "text/plain", "500 Internal Server Error");
+        return;
+    }
+
+    long file_size = ftell(fp);
+    if(file_size < 0){
+        fclose(fp);
+        send_response(client_socket, "500 Internal Server Error", "text/plain", "500 Internal Server Error");
+        return;
+    }
+    rewind(fp);
+
+
+    char * file_data = NULL;
+    if(file_size > 0){
+        file_data = malloc((size_t)file_size);
+        if(file_data == NULL){
+            fclose(fp);
+            send_response(client_socket, "500 Internal Server Error", "text/plain", "Out of memory");
+            return;
+        }
+
+        size_t bytes_read = fread(file_data, 1, (size_t)file_size, fp);
+        if(bytes_read != (size_t)file_size){
+            free(file_data);
+            fclose(fp);
+            send_response(client_socket, "500 Internal Server Error", "text/plain", "Failed to read file");
+            return;
+        }
+    }
+    fclose(fp);
+
+    char header[1024];
+    int header_len = snprintf(
+        header, sizeof(header),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %ld\r\n"
+        "Connection: close\r\n"
+        "\r\n",
+
+        get_mime_type(filepath),
+        file_size
+    );
+
+
+    if(header_len < 0 || header_len >= (int)sizeof(header)){
+        free(file_data);
+        return;
+    }
+
+    if(send(client_socket, header, header_len, 0) == SOCKET_ERROR){
+        printf("send() header failed with error: %d\n", WSAGetLastError());
+        free(file_data);
+        return;
+    }
+
+    if (file_size > 0) {
+        if (send(client_socket, file_data, (int)file_size, 0) == SOCKET_ERROR) {
+            printf("send() body failed with error: %d\n", WSAGetLastError());
+        }
+    }
+
+    free(file_data);
+}
+
+
 
 int main(){
 
@@ -97,7 +215,7 @@ int main(){
 
             int parsed = sscanf(buffer, "%15s %255s %15s", method, path , version);
 
-            if(parsed < 3){
+            if(parsed != 3){
                 printf("Malformed request recieved.\n");
                 send_response(client_socket, "400 Bad Request", "text/plain", "400 Bad Request");
             }
@@ -106,34 +224,11 @@ int main(){
 
                 if (strcmp(method, "GET") != 0) {
                     send_response(client_socket, "405 Method Not Allowed", "text/plain", "405 Method Not Allowed");
-                } else if (strcmp(path, "/") == 0) {
-                    const char *home_html =
-                        "<!DOCTYPE html>"
-                        "<html><body>"
-                        "<h1>Home Page</h1>"
-                        "<p>Served directly from raw C sockets.</p>"
-                        "<a href=\"/about\">Go to About</a>"
-                        "</body></html>";
-                    send_response(client_socket, "200 OK", "text/html", home_html);
-                } else if (strcmp(path, "/about") == 0) {
-                    const char *about_html =
-                        "<!DOCTYPE html>"
-                        "<html><body>"
-                        "<h1>About</h1>"
-                        "<p>Built from scratch on Windows using Winsock2.</p>"
-                        "<a href=\"/\">Back Home</a>"
-                        "</body></html>";
-                    send_response(client_socket, "200 OK", "text/html", about_html);
-                } else {
-                    const char *not_found_html =
-                        "<!DOCTYPE html>"
-                        "<html><body>"
-                        "<h1>404 - Page Not Found</h1>"
-                        "<a href=\"/\">Back Home</a>"
-                        "</body></html>";
-                    send_response(client_socket, "404 Not Found", "text/html", not_found_html);
+                }else{
+                    serve_file(client_socket, path);
                 }
             }
+
         } else if (bytes_received == 0) {
             printf("Client disconnected before sending data.\n");
         } else {
