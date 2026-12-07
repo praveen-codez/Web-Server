@@ -64,6 +64,7 @@ const char *get_mime_type(const char *filepath) {
     if (strcmp(ext, ".jpg") == 0 || strcmp(ext, ".jpeg") == 0) return "image/jpeg";
     if (strcmp(ext, ".ico") == 0)  return "image/x-icon";
     if (strcmp(ext, ".txt") == 0)  return "text/plain";
+    if (strcmp(ext, ".gif") == 0) return "image/gif";
 
     return "application/octet-stream";
 }
